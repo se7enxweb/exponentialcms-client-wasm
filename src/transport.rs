@@ -6,6 +6,7 @@ use url::Url;
 use crate::client::RawAnswer;
 
 #[cfg(all(target_arch = "wasm32", feature = "wasi-http"))]
+/// Sends a GET request through `wasi:http/outgoing-handler` and reads the whole answer.
 pub fn send(url: &Url, headers: &[(String, String)], timeout_ms: u32) -> Result<RawAnswer, String> {
     use wasi::http::outgoing_handler;
     use wasi::http::types::{Fields, IncomingBody, Method, OutgoingRequest, RequestOptions, Scheme};
@@ -68,11 +69,13 @@ pub fn send(url: &Url, headers: &[(String, String)], timeout_ms: u32) -> Result<
 }
 
 #[cfg(all(target_arch = "wasm32", not(feature = "wasi-http")))]
+/// Without the `wasi-http` feature there is no transport: every request fails.
 pub fn send(url: &Url, _headers: &[(String, String)], _timeout_ms: u32) -> Result<RawAnswer, String> {
     Err(format!("{url}: built without the wasi-http feature, the component has no transport"))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+/// Natively the request goes to the recording transport of the tests ([`testing`]).
 pub fn send(url: &Url, headers: &[(String, String)], _timeout_ms: u32) -> Result<RawAnswer, String> {
     testing::take(url, headers)
 }
@@ -86,9 +89,12 @@ pub mod testing {
 
     use crate::client::RawAnswer;
 
+    /// The requests recorded: address and headers.
+    pub type Sent = Vec<(Url, Vec<(String, String)>)>;
+
     thread_local! {
         static NEXT: RefCell<Option<RawAnswer>> = const { RefCell::new(None) };
-        static SEEN: RefCell<Vec<(Url, Vec<(String, String)>)>> = const { RefCell::new(Vec::new()) };
+        static SEEN: RefCell<Sent> = const { RefCell::new(Vec::new()) };
     }
 
     /// The answer the next request gets.
@@ -97,7 +103,7 @@ pub mod testing {
     }
 
     /// The requests sent so far (address and headers), emptied.
-    pub fn sent() -> Vec<(Url, Vec<(String, String)>)> {
+    pub fn sent() -> Sent {
         SEEN.with(|seen| std::mem::take(&mut *seen.borrow_mut()))
     }
 

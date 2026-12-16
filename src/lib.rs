@@ -10,6 +10,8 @@
 //! `wit/world.wit` and `src/operations.rs` are generated from the contract by `scripts/generate.sh`.
 
 #![warn(missing_docs)]
+// The error of every function is the WIT variant `error`, its size set by the world.
+#![allow(clippy::result_large_err)]
 
 /// The bindings of `wit/world.wit`.
 #[allow(missing_docs, clippy::all)]
