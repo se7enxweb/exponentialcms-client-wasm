@@ -1,0 +1,37 @@
+[package]
+name = "exponentialcms-client-wasm"
+version = "0.0.1"
+edition = "2021"
+resolver = "3"
+description = "WebAssembly (WASI 0.2) component of the Exponential CMS content REST API client, on wasi-http"
+license = "MIT OR LGPL-2.1-or-later OR GPL-2.0-or-later"
+repository = "https://github.com/se7enxweb/exponentialcms-client-wasm"
+readme = "README.md"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["wasi-http"]
+# The transport of the component: wasi:http/outgoing-handler (wasm32-wasip2). Without it (and on other targets)
+# the functions are built and can be tested, but a request is answered with error::transport.
+wasi-http = ["dep:wasi"]
+
+[dependencies]
+# The Rust client: the serde types of the contract every answer is checked against. Without its default features
+# it brings no TLS stack; its own reqwest transport is never used by the component.
+exponentialcms-client = { version = "=0.0.1", default-features = false }
+serde = "1.0.200"
+serde_json = "1.0.120"
+url = "2.5"
+wit-bindgen = "0.64"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasi = { version = "0.14", optional = true }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

@@ -1,0 +1,1 @@
+{"identifier":"article","name":"Article","schema":"https://www.example.com/api/content/v1/classes/article","graphqlType":"Article","container":true,"fields":[{"identifier":"title","name":"Title","datatype":"ezstring","required":true,"translatable":true,"searchable":true}],"itemsHref":"https://www.example.com/api/content/v1/search?class=article"}

@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The contract in schema/ is valid OpenAPI 3.1 and wit/world.wit and src/operations.rs are what it generates.
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install openapi-spec-validator==0.7.2
+      - run: python3 scripts/validate.py
+      - run: scripts/generate.sh
+      - name: The generated world is current
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then git status --short | head -40; git diff | head -200; echo "::error::run scripts/generate.sh and commit the result"; exit 1; fi
+
+  # The functions natively, with the recording transport, and the schema hash of the Rust client they are built on.
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  # The component: built for wasm32-wasip2, checked with wasm-tools, run in wasmtime and, transpiled by jco, in Node.js.
+  component:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: bytecodealliance/actions/wasm-tools/setup@v1
+      - uses: bytecodealliance/actions/wasmtime/setup@v1
+      - run: cargo clippy --target wasm32-wasip2 -- -D warnings
+      - run: scripts/build.sh
+      - name: The mock installation
+        run: |
+          python3 tests/mock_server.py 8765 2> mock.log &
+          for _ in $(seq 1 50); do curl -fs http://127.0.0.1:8765/api/content/v1/version >/dev/null && break; sleep 0.2; done
+      - name: wasmtime
+        run: tests/wasmtime.sh dist/exponentialcms-client.wasm 8765
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: jco transpile and Node.js
+        working-directory: tests/node
+        run: |
+          npm install --no-audit --no-fund
+          npm run transpile
+          npm test
+      - if: always()
+        run: cat mock.log || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exponentialcms-client.wasm
+          path: |
+            dist/exponentialcms-client.wasm
+            dist/exponentialcms-client.wit

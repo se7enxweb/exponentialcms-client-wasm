@@ -1,0 +1,14 @@
+{
+  "name": "exponentialcms-client-wasm-node-test",
+  "private": true,
+  "type": "module",
+  "description": "The component transpiled with jco and called from Node.js against tests/mock_server.py",
+  "scripts": {
+    "transpile": "jco transpile ../../dist/exponentialcms-client.wasm -o out --name exponentialcms-client",
+    "test": "node --test test.mjs"
+  },
+  "devDependencies": {
+    "@bytecodealliance/jco": "^1.43.0",
+    "@bytecodealliance/preview2-shim": "^0.32.1"
+  }
+}

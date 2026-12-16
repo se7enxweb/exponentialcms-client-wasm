@@ -1,0 +1,108 @@
+//! The transport: `wasi:http/outgoing-handler` in the component (feature `wasi-http`, target wasm32-wasip2).
+//! Elsewhere, for the native tests, a request is given to the answer a test has set (`testing`), or fails.
+
+use url::Url;
+
+use crate::client::RawAnswer;
+
+#[cfg(all(target_arch = "wasm32", feature = "wasi-http"))]
+pub fn send(url: &Url, headers: &[(String, String)], timeout_ms: u32) -> Result<RawAnswer, String> {
+    use wasi::http::outgoing_handler;
+    use wasi::http::types::{Fields, IncomingBody, Method, OutgoingRequest, RequestOptions, Scheme};
+    use wasi::io::streams::StreamError;
+
+    let list: Vec<(String, Vec<u8>)> =
+        headers.iter().map(|(name, value)| (name.clone(), value.clone().into_bytes())).collect();
+    let fields = Fields::from_list(&list).map_err(|error| format!("headers: {error:?}"))?;
+    let request = OutgoingRequest::new(fields);
+    request.set_method(&Method::Get).map_err(|()| "method".to_string())?;
+    let scheme = if url.scheme() == "https" { Scheme::Https } else { Scheme::Http };
+    request.set_scheme(Some(&scheme)).map_err(|()| "scheme".to_string())?;
+    let host = url.host_str().ok_or("no host")?;
+    let authority = match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    };
+    request.set_authority(Some(authority.as_str())).map_err(|()| "authority".to_string())?;
+    let path = match url.query() {
+        Some(query) => format!("{}?{query}", url.path()),
+        None => url.path().to_string(),
+    };
+    request.set_path_with_query(Some(path.as_str())).map_err(|()| "path".to_string())?;
+
+    let options = RequestOptions::new();
+    let nanos = u64::from(timeout_ms) * 1_000_000;
+    let _ = options.set_connect_timeout(Some(nanos));
+    let _ = options.set_first_byte_timeout(Some(nanos));
+    let _ = options.set_between_bytes_timeout(Some(nanos));
+
+    let future = outgoing_handler::handle(request, Some(options)).map_err(|error| format!("{url}: {error:?}"))?;
+    future.subscribe().block();
+    let response = match future.get() {
+        Some(Ok(Ok(response))) => response,
+        Some(Ok(Err(error))) => return Err(format!("{url}: {error:?}")),
+        Some(Err(())) => return Err(format!("{url}: the answer was taken already")),
+        None => return Err(format!("{url}: no answer")),
+    };
+    let status = response.status();
+    let mut answer_headers = Vec::new();
+    for (name, value) in response.headers().entries() {
+        answer_headers.push((name.to_ascii_lowercase(), String::from_utf8_lossy(&value).into_owned()));
+    }
+    let body = response.consume().map_err(|()| "body".to_string())?;
+    let mut bytes = Vec::new();
+    {
+        let stream = body.stream().map_err(|()| "body stream".to_string())?;
+        loop {
+            match stream.blocking_read(64 * 1024) {
+                Ok(chunk) => bytes.extend_from_slice(&chunk),
+                Err(StreamError::Closed) => break,
+                Err(StreamError::LastOperationFailed(error)) => {
+                    return Err(format!("{url}: reading the answer: {}", error.to_debug_string()))
+                }
+            }
+        }
+    }
+    let _ = IncomingBody::finish(body);
+    Ok(RawAnswer { status, headers: answer_headers, body: bytes })
+}
+
+#[cfg(all(target_arch = "wasm32", not(feature = "wasi-http")))]
+pub fn send(url: &Url, _headers: &[(String, String)], _timeout_ms: u32) -> Result<RawAnswer, String> {
+    Err(format!("{url}: built without the wasi-http feature, the component has no transport"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn send(url: &Url, headers: &[(String, String)], _timeout_ms: u32) -> Result<RawAnswer, String> {
+    testing::take(url, headers)
+}
+
+/// The transport of the native tests: records each request and gives the answer the test has set.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod testing {
+    use std::cell::RefCell;
+
+    use url::Url;
+
+    use crate::client::RawAnswer;
+
+    thread_local! {
+        static NEXT: RefCell<Option<RawAnswer>> = const { RefCell::new(None) };
+        static SEEN: RefCell<Vec<(Url, Vec<(String, String)>)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// The answer the next request gets.
+    pub fn answer(raw: RawAnswer) {
+        NEXT.with(|next| *next.borrow_mut() = Some(raw));
+    }
+
+    /// The requests sent so far (address and headers), emptied.
+    pub fn sent() -> Vec<(Url, Vec<(String, String)>)> {
+        SEEN.with(|seen| std::mem::take(&mut *seen.borrow_mut()))
+    }
+
+    pub(crate) fn take(url: &Url, headers: &[(String, String)]) -> Result<RawAnswer, String> {
+        SEEN.with(|seen| seen.borrow_mut().push((url.clone(), headers.to_vec())));
+        NEXT.with(|next| next.borrow_mut().take()).ok_or_else(|| format!("{url}: no answer set"))
+    }
+}
