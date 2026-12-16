@@ -20,8 +20,8 @@ wasi-http = ["dep:wasi"]
 
 [dependencies]
 # The Rust client: the serde types of the contract every answer is checked against. Without its default features
-# it brings no TLS stack; its own reqwest transport is never used by the component.
-exponentialcms-client = { version = "=0.0.1", default-features = false }
+# (the feature client) it brings no reqwest and builds for wasm32-wasip2.
+exponentialcms-client = { version = "=0.0.2", default-features = false }
 serde = "1.0.200"
 serde_json = "1.0.120"
 url = "2.5"

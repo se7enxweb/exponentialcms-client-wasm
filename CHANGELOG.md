@@ -3,7 +3,7 @@
 ## 0.0.1
 
 - Added: The Exponential content REST API client as a WebAssembly component (WASI 0.2, `wasm32-wasip2`), built from
-  the Rust client exponentialcms-client 0.0.1: the world `exponential:client/client` exports one function per read
+  the Rust client exponentialcms-client 0.0.2 (its value types, without its reqwest client): the world `exponential:client/client` exports one function per read
   operation of the kernel's core contract (schema da5fb4df49c5), generated from the contract with its options and
   enums, and checks every answer against the serde types of the Rust client.
 - Added: The transport through `wasi:http/outgoing-handler` (feature `wasi-http`), with the base URL, language, image
