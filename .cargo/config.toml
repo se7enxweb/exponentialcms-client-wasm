@@ -1,0 +1,5 @@
+# The Rust client the component is built on carries reqwest, which on wasm32-wasip2 builds on Tokio's networking.
+# Tokio compiles it for WASI only with the cfg tokio_unstable. The component never calls that code (its transport is
+# wasi:http/outgoing-handler), so the linker drops it; CI checks that the component imports no wasi:sockets.
+[target.wasm32-wasip2]
+rustflags = ["--cfg", "tokio_unstable"]

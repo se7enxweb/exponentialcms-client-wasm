@@ -27,7 +27,12 @@ pub struct Request {
 
 impl Request {
     /// A request of `operation` at the path `path`.
-    pub fn new(operation: &'static str, path: Vec<String>, accepts_language: bool, accepts_image_aliases: bool) -> Self {
+    pub fn new(
+        operation: &'static str,
+        path: Vec<String>,
+        accepts_language: bool,
+        accepts_image_aliases: bool,
+    ) -> Self {
         Self { operation, path, query: Vec::new(), headers: Vec::new(), accepts_language, accepts_image_aliases }
     }
 
@@ -73,10 +78,7 @@ impl Request {
     pub fn header_list(&self, config: &Config) -> Result<Vec<(String, String)>, Error> {
         let mut headers = vec![
             ("accept".to_string(), "application/json, application/problem+json".to_string()),
-            (
-                "user-agent".to_string(),
-                config.user_agent.clone().unwrap_or_else(|| crate::USER_AGENT.to_string()),
-            ),
+            ("user-agent".to_string(), config.user_agent.clone().unwrap_or_else(|| crate::USER_AGENT.to_string())),
         ];
         if let Some(token) = config.token.as_deref().map(str::trim).filter(|token| !token.is_empty()) {
             headers.push(("authorization".to_string(), format!("Bearer {token}")));

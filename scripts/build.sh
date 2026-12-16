@@ -11,4 +11,5 @@ wasm-tools component wit dist/exponentialcms-client.wasm > dist/exponentialcms-c
 for need in 'import wasi:http/outgoing-handler@0.2' 'export get-version: func' 'export list-children: func'; do
     grep -qF "$need" dist/exponentialcms-client.wit || { echo "FAIL the component lacks: $need"; cat dist/exponentialcms-client.wit; exit 1; }
 done
+if grep -q "wasi:sockets" dist/exponentialcms-client.wit; then echo "FAIL the component imports wasi:sockets"; grep import dist/exponentialcms-client.wit; exit 1; fi
 echo "PASS dist/exponentialcms-client.wasm ($(wc -c < dist/exponentialcms-client.wasm) bytes)"

@@ -1,7 +1,8 @@
 //! The functions of the world, natively: the request each one builds and the reading of the answer.
 
 use exponentialcms_client_wasm::bindings::{
-    Config, Error, GetContentByRemoteIdOptions, GetContentOptions, Guest, ListChildrenOptions, Order, ResolvePathOptions, SearchOptions, Sort,
+    Config, Error, GetContentByRemoteIdOptions, GetContentOptions, Guest, ListChildrenOptions, Order,
+    ResolvePathOptions, SearchOptions, Sort,
 };
 use exponentialcms_client_wasm::client::RawAnswer;
 use exponentialcms_client_wasm::transport::testing;
@@ -77,10 +78,17 @@ fn list_children_sends_its_parameters_and_the_language() {
 #[test]
 fn a_path_segment_and_a_query_value_are_encoded() {
     testing::answer(ok(include_str!("fixtures/content.json")));
-    let options = ResolvePathOptions { lang: Some("ger-DE".to_string()), image_aliases: None, if_none_match: Some("\"e0\"".to_string()) };
+    let options = ResolvePathOptions {
+        lang: Some("ger-DE".to_string()),
+        image_aliases: None,
+        if_none_match: Some("\"e0\"".to_string()),
+    };
     Component::resolve_path(config(), "/about us/company".to_string(), options).unwrap();
     let sent = testing::sent();
-    assert_eq!(sent[0].0.as_str(), "https://www.example.com/api/content/v1/resolve?path=%2Fabout+us%2Fcompany&lang=ger-DE");
+    assert_eq!(
+        sent[0].0.as_str(),
+        "https://www.example.com/api/content/v1/resolve?path=%2Fabout+us%2Fcompany&lang=ger-DE"
+    );
     assert_eq!(header(&sent[0].1, "if-none-match"), Some("\"e0\""));
 
     testing::answer(ok(include_str!("fixtures/content.json")));
@@ -103,9 +111,19 @@ fn problem_details_are_an_api_error() {
     testing::answer(RawAnswer {
         status: 429,
         headers: vec![("retry-after".to_string(), "7".to_string())],
-        body: br#"{"type":"about:blank","title":"Too many requests","status":429,"code":"rate_limited","requestId":"r1"}"#.to_vec(),
+        body:
+            br#"{"type":"about:blank","title":"Too many requests","status":429,"code":"rate_limited","requestId":"r1"}"#
+                .to_vec(),
     });
-    let options = SearchOptions { class: None, parent_location_id: Some(2), lang: None, image_aliases: None, limit: None, offset: None, cursor: None };
+    let options = SearchOptions {
+        class: None,
+        parent_location_id: Some(2),
+        lang: None,
+        image_aliases: None,
+        limit: None,
+        offset: None,
+        cursor: None,
+    };
     match Component::search(config(), "hello".to_string(), options) {
         Err(Error::Api(problem)) => {
             assert_eq!(problem.status, 429);
@@ -123,8 +141,19 @@ fn problem_details_are_an_api_error() {
 
 #[test]
 fn not_modified_and_plain_errors() {
-    testing::answer(RawAnswer { status: 304, headers: vec![("etag".to_string(), "\"e1\"".to_string())], body: Vec::new() });
-    assert!(matches!(Component::get_content(config(), 57, GetContentOptions { lang: None, image_aliases: None, if_none_match: None }), Err(Error::NotModified(Some(_)))));
+    testing::answer(RawAnswer {
+        status: 304,
+        headers: vec![("etag".to_string(), "\"e1\"".to_string())],
+        body: Vec::new(),
+    });
+    assert!(matches!(
+        Component::get_content(
+            config(),
+            57,
+            GetContentOptions { lang: None, image_aliases: None, if_none_match: None }
+        ),
+        Err(Error::NotModified(Some(_)))
+    ));
     testing::answer(RawAnswer { status: 502, headers: Vec::new(), body: b"bad gateway".to_vec() });
     match Component::list_classes(config()) {
         Err(Error::Status(status)) => assert_eq!((status.status, status.body.as_str()), (502, "bad gateway")),
