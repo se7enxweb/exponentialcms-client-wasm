@@ -64,10 +64,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.answer(200, body, extra={"ETag": etag, "X-Exponential-Schema": "da5fb4df49c5",
                                       "X-Exponential-Cache-Tags": "c57 l59"})
 
+    def read_body(self):
+        """The request body, with a Content-Length or chunked (as wasi-http hosts send a body of unknown length)."""
+        if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+            body = b""
+            while True:
+                size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                if size == 0:
+                    while self.rfile.readline() not in (b"\r\n", b"\n", b""):
+                        pass
+                    return body
+                body += self.rfile.read(size)
+                self.rfile.readline()
+        length = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(length) if length else b""
+
     def do_POST(self):
         url = urllib.parse.urlsplit(self.path)
-        length = int(self.headers.get("Content-Length") or 0)
-        sent = self.rfile.read(length) if length else b""
+        sent = self.read_body()
         if url.path != BASE + "/editorial/locations/59/move":
             return self.problem(404, "not_found", f"nothing at {url.path}")
         if self.headers.get("Content-Type") != "application/json":
