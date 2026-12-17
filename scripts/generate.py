@@ -111,7 +111,9 @@ class Contract:
             return "bool", "boolean", None
         if kind == "array":
             # a list, comma separated (style form, explode false)
-            item, item_kind, _ = self.scalar(schema.get("items", {}), name, where)
+            item, item_kind, values = self.scalar(schema.get("items", {}), name, where)
+            if item_kind == "enum":
+                return f"list<{wit_ident(item)}>", "list-enum", values
             if item_kind not in ("string", "integer"):
                 fail(f"{where}: a list of {item_kind}")
             return f"list<{item}>", "list", None
@@ -326,12 +328,14 @@ def rust_value(p, var):
     if p["kind"] == "list":
         # comma separated (style form, explode false)
         return f'{var}.iter().map(|item| item.to_string()).collect::<Vec<_>>().join(",")'
+    if p["kind"] == "list-enum":
+        return f'{var}.iter().map(|item| item.wire()).collect::<Vec<_>>().join(",")'
     return f"{var}.to_string()"
 
 
 def rust_type(wit):
     if wit.startswith("list<"):
-        return f"Vec<{rust_type(wit[5:-1])}>"
+        return f"Vec<{rust_type(wit[5:-1].lstrip('%'))}>"
     return {"string": "String", "u32": "u32", "s64": "i64", "bool": "bool"}.get(wit, pascal(wit))
 
 
