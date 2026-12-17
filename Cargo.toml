@@ -1,6 +1,6 @@
 [package]
 name = "exponentialcms-client-wasm"
-version = "0.0.1"
+version = "0.0.2"
 edition = "2021"
 resolver = "3"
 description = "WebAssembly (WASI 0.2) component of the Exponential CMS content REST API client, on wasi-http"
@@ -21,7 +21,7 @@ wasi-http = ["dep:wasi"]
 [dependencies]
 # The Rust client: the serde types of the contract every answer is checked against. Without its default features
 # (the feature client) it brings no reqwest and builds for wasm32-wasip2.
-exponentialcms-client = { version = "=0.0.2", default-features = false }
+exponentialcms-client = { version = "=0.0.3", default-features = false }
 serde = "1.0.200"
 serde_json = "1.0.120"
 url = "2.5"

@@ -23,7 +23,7 @@ ROUTES = {
     "/content/remote/9b47a1c2": ("content.json", {"lang": ["ger-DE"]}),
     "/locations/59": ("content.json", {"lang": ["eng-GB"]}),
     "/locations/2/children": ("page.json", {"limit": ["2"], "sort": ["PUBLISHED"], "order": ["DESC"], "lang": ["eng-GB"]}),
-    "/resolve": ("content.json", {"path": ["/news/hello"], "lang": ["eng-GB"]}),
+    "/resolve": ("content.json", {"urlAlias": ["/news/hello"], "path": ["/news/hello"], "lang": ["eng-GB"]}),
     "/search": ("page.json", {"q": ["hello world"], "parentLocationId": ["2"], "lang": ["eng-GB"]}),
 }
 
@@ -63,6 +63,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body = (FIXTURES / fixture).read_bytes()
         self.answer(200, body, extra={"ETag": etag, "X-Exponential-Schema": "da5fb4df49c5",
                                       "X-Exponential-Cache-Tags": "c57 l59"})
+
+    def do_POST(self):
+        url = urllib.parse.urlsplit(self.path)
+        length = int(self.headers.get("Content-Length") or 0)
+        sent = self.rfile.read(length) if length else b""
+        if url.path != BASE + "/editorial/locations/59/move":
+            return self.problem(404, "not_found", f"nothing at {url.path}")
+        if self.headers.get("Content-Type") != "application/json":
+            return self.problem(400, "bad_request", f"content type {self.headers.get('Content-Type')}")
+        try:
+            body = json.loads(sent)
+        except ValueError:
+            return self.problem(400, "bad_request", "the body is not JSON")
+        if body != {"newParentNodeId": 2}:
+            return self.problem(403, "forbidden", f"body {body}")
+        self.answer(200, b'{"status":"DONE","contentId":57,"nodeId":59,"version":null}')
 
     def log_message(self, format, *args):
         sys.stderr.write("mock: " + format % args + "\n")

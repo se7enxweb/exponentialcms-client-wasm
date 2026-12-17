@@ -13,6 +13,8 @@ pub const DEFAULT_TIMEOUT_MS: u32 = 30_000;
 pub struct Request {
     /// The operation id of the contract.
     pub operation: &'static str,
+    /// The HTTP method: GET, POST, PUT, PATCH or DELETE.
+    pub method: &'static str,
     /// The path segments below the base URL, not yet encoded.
     pub path: Vec<String>,
     /// The query parameters.
@@ -23,17 +25,38 @@ pub struct Request {
     pub accepts_language: bool,
     /// Whether the operation takes `imageAliases`.
     pub accepts_image_aliases: bool,
+    /// The JSON request body, sent as `application/json`.
+    pub body: Option<String>,
 }
 
 impl Request {
-    /// A request of `operation` at the path `path`.
+    /// A request of `operation` with the method `method` at the path `path`.
     pub fn new(
         operation: &'static str,
+        method: &'static str,
         path: Vec<String>,
         accepts_language: bool,
         accepts_image_aliases: bool,
     ) -> Self {
-        Self { operation, path, query: Vec::new(), headers: Vec::new(), accepts_language, accepts_image_aliases }
+        Self {
+            operation,
+            method,
+            path,
+            query: Vec::new(),
+            headers: Vec::new(),
+            accepts_language,
+            accepts_image_aliases,
+            body: None,
+        }
+    }
+
+    /// Sets the JSON request body; `invalid-argument` when the text is not JSON.
+    pub fn body(&mut self, json: String) -> Result<(), Error> {
+        if let Err(error) = serde_json::from_str::<serde_json::Value>(&json) {
+            return Err(Error::InvalidArgument(format!("{}: the request body is not JSON: {error}", self.operation)));
+        }
+        self.body = Some(json);
+        Ok(())
     }
 
     /// Adds a query parameter.
@@ -83,6 +106,9 @@ impl Request {
         if let Some(token) = config.token.as_deref().map(str::trim).filter(|token| !token.is_empty()) {
             headers.push(("authorization".to_string(), format!("Bearer {token}")));
         }
+        if self.body.is_some() {
+            headers.push(("content-type".to_string(), "application/json".to_string()));
+        }
         for (name, value) in &self.headers {
             headers.push((name.to_ascii_lowercase(), value.clone()));
         }
@@ -118,7 +144,8 @@ pub fn execute<T: DeserializeOwned>(config: &Config, request: Request) -> Result
     let url = request.url(config)?;
     let headers = request.header_list(config)?;
     let timeout = config.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
-    let raw = crate::transport::send(&url, &headers, timeout).map_err(Error::Transport)?;
+    let raw = crate::transport::send(request.method, &url, &headers, request.body.as_deref(), timeout)
+        .map_err(Error::Transport)?;
     decode::<T>(request.operation, raw)
 }
 
