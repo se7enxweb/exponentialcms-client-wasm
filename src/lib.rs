@@ -1,11 +1,12 @@
 //! The WebAssembly (WASI 0.2) component of the [Exponential](https://github.com/se7enxweb/exponential) content REST
 //! API client.
 //!
-//! The component exports the world `exponential:client/client` (`wit/world.wit`): one function per read operation of
-//! the kernel's core contract. Each function takes the [`bindings::Config`] of the installation (base URL, language,
-//! image aliases, token), sends the request through `wasi:http/outgoing-handler`, checks the answer against the serde
-//! type of [exponentialcms-client](https://crates.io/crates/exponentialcms-client) (the Rust client) and gives the
-//! JSON document with its headers, or an [`bindings::Error`] with the problem details of the API.
+//! The component exports the world `exponential:client/client` (`wit/world.wit`): one function per operation of the
+//! kernel's contract (GET, POST, PUT, PATCH and DELETE; a JSON request body is its JSON text). Each function takes
+//! the [`bindings::Config`] of the installation (base URL, language, image aliases, token), sends the request through
+//! `wasi:http/outgoing-handler`, checks the answer against the serde type of
+//! [exponentialcms-client](https://crates.io/crates/exponentialcms-client) (the Rust client) and gives the JSON
+//! document with its headers, or an [`bindings::Error`] with the problem details of the API.
 //!
 //! `wit/world.wit` and `src/operations.rs` are generated from the contract by `scripts/generate.sh`.
 

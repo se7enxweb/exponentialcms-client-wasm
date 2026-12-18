@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Generates the WebAssembly component's interface from the kernel's core contract.
+"""Generates the WebAssembly component's interface from one of the kernel's contracts.
 
-Reads schema/exponential-core.openapi.json (OpenAPI 3.1) and writes
-- wit/world.wit: the WIT world `exponential:client/client`, one exported function per operation of the contract,
-  with a record of the optional parameters of each operation and the enums of its parameters;
+Reads schema/exponential-$CONTRACT.openapi.json (OpenAPI 3.1; CONTRACT=core|extended as in scripts/sync-contract.sh,
+default extended) and writes
+- wit/world.wit: the WIT world `exponential:client/client`, one exported function per operation of the contract
+  (GET, POST, PUT, PATCH, DELETE; a JSON request body is its JSON text), with a record of the optional parameters of
+  each operation and the enums of its parameters, and `resolve`, which sends a URL alias as urlAlias and path;
 - src/operations.rs: the implementation of those functions (the request of each operation, sent by src/client.rs
   and checked against the serde type of exponentialcms-client, the Rust client the component is built on).
 
@@ -11,12 +13,17 @@ Never edit those two files: change this generator and run scripts/generate.sh. A
 generator does not know is an error, never a guess.
 """
 import json
+import os
 import pathlib
 import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SCHEMA = ROOT / "schema" / "exponential-core.openapi.json"
+# CONTRACT=core|extended picks the kernel document, as in scripts/sync-contract.sh (default extended)
+CONTRACT = os.environ.get("CONTRACT", "extended")
+if CONTRACT not in ("core", "extended"):
+    sys.exit(f"FAIL CONTRACT={CONTRACT}: use core or extended")
+SCHEMA = ROOT / "schema" / f"exponential-{CONTRACT}.openapi.json"
 VERSION = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M).group(1)
 WIT_KEYWORDS = {"use", "type", "func", "u8", "u16", "u32", "u64", "s8", "s16", "s32", "s64", "f32", "f64", "char",
                 "bool", "string", "record", "resource", "own", "borrow", "flags", "variant", "enum", "option",
@@ -51,8 +58,9 @@ def wit_ident(name):
 
 
 def snake(name):
+    """The Rust name of a WIT name, as wit-bindgen writes it: a Rust keyword gets a trailing _."""
     ident = "_".join(words(name))
-    return "r#" + ident if ident in RUST_KEYWORDS else ident
+    return ident + "_" if ident in RUST_KEYWORDS else ident
 
 
 def pascal(name):
@@ -81,11 +89,14 @@ class Contract:
 
     def scalar(self, schema, name, where):
         kind = schema.get("type")
+        if isinstance(kind, list):
+            kinds = [k for k in kind if k != "null"]  # a parameter that may be null is one that is not sent
+            kind = kinds[0] if len(kinds) == 1 else None
         if "enum" in schema:
             if kind != "string":
                 fail(f"{where}: an enum of {kind}")
             enum = kebab(name)
-            values = list(schema["enum"])
+            values = [v for v in schema["enum"] if v is not None]
             if enum in self.enums and self.enums[enum] != values:
                 fail(f"{where}: two different enums named {enum}")
             self.enums[enum] = values
@@ -94,10 +105,18 @@ class Contract:
             return "string", "string", None
         if kind == "integer":
             if schema.get("minimum", 0) < 0:
-                fail(f"{where}: a negative integer")
+                return "s64", "integer", None
             return "u32", "integer", None
         if kind == "boolean":
             return "bool", "boolean", None
+        if kind == "array":
+            # a list, comma separated (style form, explode false)
+            item, item_kind, values = self.scalar(schema.get("items", {}), name, where)
+            if item_kind == "enum":
+                return f"list<{wit_ident(item)}>", "list-enum", values
+            if item_kind not in ("string", "integer"):
+                fail(f"{where}: a list of {item_kind}")
+            return f"list<{item}>", "list", None
         fail(f"{where}: the generator does not know the parameter type {schema}")
 
     def response_type(self, operation, where):
@@ -109,16 +128,30 @@ class Contract:
         ref = schema.get("$ref")
         if ref:
             return "exponentialcms_client::models::" + pascal(ref.rsplit("/", 1)[1])
+        if schema.get("type") == "array" and "$ref" in schema.get("items", {}):
+            return "Vec<" + self.response_type_of(schema["items"], where) + ">"
+        variants = schema.get("oneOf") or schema.get("anyOf")
+        if variants:
+            others = [v for v in variants if v.get("type") != "null"]
+            if len(others) == 1 and "$ref" in others[0]:
+                inner = self.response_type_of(others[0], where)
+                return f"Option<{inner}>" if len(others) != len(variants) else inner
+            return "serde_json::Value"
         if schema.get("type") == "object":
             return "serde_json::Value"
         fail(f"{where}: the generator does not know the answer schema {schema}")
 
+    def response_type_of(self, schema, where):
+        return "exponentialcms_client::models::" + pascal(schema["$ref"].rsplit("/", 1)[1])
+
     def read(self):
         for path, item in self.document["paths"].items():
             for method, operation in item.items():
+                if method == "parameters":
+                    continue
                 where = f"{method.upper()} {path}"
-                if method != "get":
-                    fail(f"{where}: the component covers read operations only")
+                if method not in ("get", "post", "put", "patch", "delete"):
+                    fail(f"{where}: the generator does not know the method")
                 params = []
                 for raw in operation.get("parameters", []):
                     param = self.resolve(raw)
@@ -126,7 +159,12 @@ class Contract:
                     if location not in ("path", "query", "header"):
                         fail(f"{where}: a parameter in {location}")
                     name = param["name"]
-                    wit_type, kind, values = self.scalar(param["schema"], name, f"{where} {name}")
+                    if param["schema"].get("type") == "array" and (
+                            param.get("style", "form") != "form" or param.get("explode", True)):
+                        fail(f"{where}: the list parameter {name} is not style form, explode false")
+                    # an enum of a shared parameter is named after it (sort, order), another after its operation
+                    enum_name = raw["$ref"].rsplit("/", 1)[1] if "$ref" in raw else operation["operationId"] + "-" + name
+                    wit_type, kind, values = self.scalar(param["schema"], enum_name, f"{where} {name}")
                     params.append({
                         "name": name,
                         "in": location,
@@ -136,9 +174,19 @@ class Contract:
                         "values": values,
                         "description": param.get("description") or param["schema"].get("description"),
                     })
+                body = None
+                if "requestBody" in operation:
+                    request = operation["requestBody"]
+                    if set(request.get("content", {})) != {"application/json"}:
+                        fail(f"{where}: the request body is not application/json")
+                    body = {"required": bool(request.get("required")), "description": request.get("description")}
+                    if any(p["name"] == "body" for p in params):
+                        fail(f"{where}: a parameter is named body")
                 segments = [s for s in path.strip("/").split("/") if s]
                 self.operations.append({
                     "id": operation["operationId"],
+                    "method": method.upper(),
+                    "body": body,
                     "path": path,
                     "segments": segments,
                     "summary": operation.get("summary") or "",
@@ -162,13 +210,14 @@ def optional(op):
 
 def write_wit(contract, schema_hash):
     out = [
-        f"// Generated by scripts/generate.py from schema/exponential-core.openapi.json (schema {schema_hash}).",
+        f"// Generated by scripts/generate.py from schema/exponential-{CONTRACT}.openapi.json (schema {schema_hash}).",
         "// Do not edit: change the generator and run scripts/generate.sh.",
         "",
         f"package exponential:client@{VERSION};",
         "",
-        "/// The read operations of the Exponential content REST API (`/api/content/v1`), one function per operation",
-        "/// of the kernel's core contract. The component sends its requests through `wasi:http/outgoing-handler`.",
+        "/// The operations of the Exponential content REST API (`/api/content/v1`), one function per operation of the",
+        f"/// kernel's {CONTRACT} contract (GET, POST, PUT, PATCH and DELETE; a JSON request body is its JSON text). The",
+        "/// component sends its requests through `wasi:http/outgoing-handler`.",
         "world client {",
         "    /// The installation and the client settings every function takes.",
         "    record config {",
@@ -235,7 +284,13 @@ def write_wit(contract, schema_hash):
         "        decode(string),",
         "        /// The base URL or a header value is not valid.",
         "        invalid-config(string),",
+        "        /// A request body that is not JSON.",
+        "        invalid-argument(string),",
         "    }",
+        "",
+        "    /// The content at a URL alias of the site (`GET /resolve`): the address is sent as `urlAlias` and as the",
+        "    /// deprecated `path`; current kernels take `urlAlias`, older ones require `path`.",
+        "    export resolve: func(config: config, url-alias: string) -> result<answer, error>;",
     ]
     for enum, values in sorted(contract.enums.items()):
         out += ["", f"    enum {wit_ident(enum)} {{"]
@@ -252,11 +307,14 @@ def write_wit(contract, schema_hash):
     for op in contract.operations:
         args = ["config: config"]
         args += [f"{wit_ident(p['name'])}: {p['wit']}" for p in positional(op)]
+        if op["body"]:
+            # the JSON request body, its JSON text, after the required parameters
+            args.append("body: string" if op["body"]["required"] else "body: option<string>")
         if optional(op):
             args.append(f"options: {kebab(op['id'])}-options")
         out += [""]
         out += wit_doc(op["summary"], "    ")
-        out.append(f"    /// `GET {op['path']}` (`{op['id']}`).")
+        out.append(f"    /// `{op['method']} {op['path']}` (`{op['id']}`).")
         out.append(f"    export {kebab(op['id'])}: func({', '.join(args)}) -> result<answer, error>;")
     out += ["}", ""]
     (ROOT / "wit" / "world.wit").write_text("\n".join(out))
@@ -267,12 +325,23 @@ def rust_value(p, var):
         return f"{var}.wire().to_string()"
     if p["kind"] == "string":
         return var
+    if p["kind"] == "list":
+        # comma separated (style form, explode false)
+        return f'{var}.iter().map(|item| item.to_string()).collect::<Vec<_>>().join(",")'
+    if p["kind"] == "list-enum":
+        return f'{var}.iter().map(|item| item.wire()).collect::<Vec<_>>().join(",")'
     return f"{var}.to_string()"
+
+
+def rust_type(wit):
+    if wit.startswith("list<"):
+        return f"Vec<{rust_type(wit[5:-1].lstrip('%'))}>"
+    return {"string": "String", "u32": "u32", "s64": "i64", "bool": "bool"}.get(wit, pascal(wit))
 
 
 def write_rust(contract, schema_hash):
     out = [
-        f"// Generated by scripts/generate.py from schema/exponential-core.openapi.json (schema {schema_hash}).",
+        f"// Generated by scripts/generate.py from schema/exponential-{CONTRACT}.openapi.json (schema {schema_hash}).",
         "// Do not edit: change the generator and run scripts/generate.sh.",
         "",
         "//! The functions of the world: the request of each operation of the contract.",
@@ -291,12 +360,24 @@ def write_rust(contract, schema_hash):
                 "        match self {"]
         out += [f'            Self::{pascal(v)} => "{v}",' for v in values]
         out += ["        }", "    }", "}"]
+    resolve = next((op for op in contract.operations if op["id"] == "resolvePath"), None)
     out += ["", "impl Guest for crate::Component {"]
+    if resolve:
+        opts = optional(resolve)
+        if positional(resolve) or not any(p["name"] == "urlAlias" for p in opts) or not any(p["name"] == "path" for p in opts):
+            fail("resolvePath does not take urlAlias and path as optional parameters")
+        # the address goes as urlAlias and as path (moved last)
+        fields = [f"{snake(p['name'])}: None" for p in opts if p["name"] not in ("urlAlias", "path")]
+        fields = ", ".join(["url_alias: Some(url_alias.clone())"] + fields + ["path: Some(url_alias)"])
+        out += ["    fn resolve(config: Config, url_alias: String) -> Result<Answer, Error> {",
+                f"        Self::resolve_path(config, ResolvePathOptions {{ {fields} }})",
+                "    }"]
     for op in contract.operations:
         args = ["config: Config"]
         for p in positional(op):
-            rust_type = {"string": "String", "u32": "u32", "bool": "bool"}.get(p["wit"], pascal(p["wit"]))
-            args.append(f"{snake(p['name'])}: {rust_type}")
+            args.append(f"{snake(p['name'])}: {rust_type(p['wit'])}")
+        if op["body"]:
+            args.append("body: String" if op["body"]["required"] else "body: Option<String>")
         if optional(op):
             args.append(f"options: {pascal(op['id'])}Options")
         accepts_lang = any(p["in"] == "query" and p["name"] == "lang" for p in op["params"])
@@ -310,9 +391,10 @@ def write_rust(contract, schema_hash):
             else:
                 segments.append(f'"{segment}".to_string()')
         out += ["", f"    fn {snake(op['id'])}({', '.join(args)}) -> Result<Answer, Error> {{"]
-        mutable = "mut " if op["params"] and any(p["in"] != "path" for p in op["params"]) else ""
+        mutable = "mut " if (op["params"] and any(p["in"] != "path" for p in op["params"])) or op["body"] else ""
         out.append(f"        let {mutable}request = Request::new(")
         out.append(f'            "{op["id"]}",')
+        out.append(f'            "{op["method"]}",')
         out.append(f"            vec![{', '.join(segments)}],")
         out.append(f"            {str(accepts_lang).lower()},")
         out.append(f"            {str(accepts_aliases).lower()},")
@@ -326,6 +408,12 @@ def write_rust(contract, schema_hash):
             method = "query" if p["in"] == "query" else "header"
             out.append(f"        if let Some(value) = options.{snake(p['name'])} {{")
             out.append(f'            request.{method}("{p["name"]}", {rust_value(p, "value")});')
+            out.append("        }")
+        if op["body"] and op["body"]["required"]:
+            out.append("        request.body(body)?;")
+        elif op["body"]:
+            out.append("        if let Some(body) = body {")
+            out.append("            request.body(body)?;")
             out.append("        }")
         out.append(f"        execute::<{op['type']}>(&config, request)")
         out.append("    }")

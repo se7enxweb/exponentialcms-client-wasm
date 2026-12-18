@@ -12,7 +12,7 @@ const config = {
 };
 
 test('getVersion gives the version and its headers', () => {
-  const answer = client.getVersion(config);
+  const answer = client.getVersion(config, {});
   assert.equal(answer.status, 200);
   assert.equal(answer.schemaHash, 'da5fb4df49c5');
   assert.equal(JSON.parse(answer.body).kernel, '6.0.15stable');
@@ -27,9 +27,20 @@ test('listChildren sends its options', () => {
 
 test('getContent, resolvePath and search', () => {
   assert.equal(JSON.parse(client.getContent(config, 57, {}).body).id, 57);
-  assert.equal(JSON.parse(client.resolvePath(config, '/news/hello', {}).body).id, 57);
+  assert.equal(JSON.parse(client.resolve(config, '/news/hello').body).id, 57);
+  assert.equal(JSON.parse(client.resolvePath(config, { urlAlias: '/news/hello', path: '/news/hello' }).body).id, 57);
   assert.equal(client.search(config, 'hello world', { parentLocationId: 2 }).status, 200);
-  assert.equal(JSON.parse(client.listClasses(config).body).items[0].identifier, 'article');
+  assert.equal(JSON.parse(client.listClasses(config, {}).body).items[0].identifier, 'article');
+});
+
+test('a write sends its JSON body', () => {
+  const answer = client.editorialLocationMove(config, 59, JSON.stringify({ newParentNodeId: 2 }));
+  assert.equal(JSON.parse(answer.body).nodeId, 59);
+  assert.throws(() => client.editorialLocationMove(config, 59, JSON.stringify({ newParentNodeId: 3 })), (error) => {
+    assert.equal(error.payload.tag, 'api');
+    assert.equal(error.payload.val.code, 'forbidden');
+    return true;
+  });
 });
 
 test('an error answer is a ComponentError with the problem details', () => {

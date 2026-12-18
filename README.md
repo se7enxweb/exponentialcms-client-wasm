@@ -7,22 +7,31 @@ WebAssembly component: one `.wasm` file for every runtime that speaks the WebAss
 requests through `wasi:http/outgoing-handler`, so the host decides how (and whether) the component reaches the
 network.
 
-The world `exponential:client/client` ([wit/world.wit](wit/world.wit)) exports one function per read operation of the
-kernel's core contract, the OpenAPI 3.1 document every installation serves at `/api/openapi.json` and the kernel
-keeps as `share/api/exponential-core.openapi.json` (copied to `schema/`, with its source commit and schema hash in
-`schema/SOURCE.json`):
+The world `exponential:client/client` ([wit/world.wit](wit/world.wit)) exports one function per operation of the
+kernel's extended contract, the OpenAPI 3.1 document of every kernel feature set that the kernel keeps as
+`share/api/exponential-extended.openapi.json` (copied to `schema/`, with its source commit and schema hash in
+`schema/SOURCE.json`): GET, POST, PUT, PATCH and DELETE, 217 operations. `CONTRACT=core` generates from the core
+document instead. Some of them:
 
 | Function | Operation |
 |---|---|
-| `get-version(config)` | `GET /version` |
-| `list-classes(config)`, `get-class(config, identifier)` | `GET /classes`, `GET /classes/{identifier}` |
+| `get-version(config, options)` | `GET /version` |
+| `list-classes(config, options)`, `get-class(config, identifier, options)` | `GET /classes`, `GET /classes/{identifier}` |
 | `get-content(config, content-id, options)` | `GET /content/{contentId}` |
 | `get-content-by-remote-id(config, remote-id, options)` | `GET /content/remote/{remoteId}` |
 | `get-location(config, location-id, options)` | `GET /locations/{locationId}` |
 | `list-children(config, location-id, options)` | `GET /locations/{locationId}/children` |
-| `resolve-path(config, path, options)` | `GET /resolve` |
+| `resolve(config, url-alias)` | `GET /resolve`, the address as `urlAlias` and as the deprecated `path` |
+| `resolve-path(config, options)` | `GET /resolve` |
+| `editorial-location-move(config, node-id, body)` | `POST /editorial/locations/{nodeId}/move` |
 | `search(config, q, options)` | `GET /search` |
-| `get-open-api-document(config)` | `GET /openapi.json` |
+| `get-open-api-document(config, options)` | `GET /openapi.json` |
+
+- A JSON request body is its JSON text (`body: string`, `option<string>` when it is optional), after the required
+  parameters, sent as `application/json`; a body that is not JSON is `invalid-argument` and nothing is sent. A list
+  parameter is a `list<string>` (or of numbers), sent comma separated.
+- `resolve` sends the address as `urlAlias` and as the deprecated `path`: current kernels take `urlAlias`, older ones
+  require `path`.
 
 - `config` is the installation: `base-url` (`https://www.example.com/api/content/v1`), and optionally `language`,
   `image-aliases`, `token` (a personal API key `expk_...` or an OAuth2 access token, sent as `Authorization: Bearer`;
@@ -44,14 +53,14 @@ the kernel's current contract every day, validates it as OpenAPI 3.1, regenerate
 Each release carries the component, its WIT and SHA-256 sums:
 
 ```sh
-curl -fLO https://github.com/se7enxweb/exponentialcms-client-wasm/releases/download/v0.0.1/exponentialcms-client-0.0.1.wasm
+curl -fLO https://github.com/se7enxweb/exponentialcms-client-wasm/releases/download/v0.0.2/exponentialcms-client-0.0.2.wasm
 ```
 
 The same component is an OCI artifact on the GitHub Container Registry (the Wasm OCI format of the CNCF TAG Runtime):
 
 ```sh
-wkg oci pull ghcr.io/se7enxweb/exponentialcms-client-wasm:0.0.1 -o exponentialcms-client.wasm
-# or: oras pull ghcr.io/se7enxweb/exponentialcms-client-wasm:0.0.1
+wkg oci pull ghcr.io/se7enxweb/exponentialcms-client-wasm:0.0.2 -o exponentialcms-client.wasm
+# or: oras pull ghcr.io/se7enxweb/exponentialcms-client-wasm:0.0.2
 ```
 
 `wasm-tools component wit exponentialcms-client.wasm` prints the world it exports and the WASI interfaces it
@@ -64,11 +73,11 @@ outgoing HTTP:
 
 ```sh
 wasmtime run -S http --invoke \
-  'get-version({base-url: "https://www.example.com/api/content/v1"})' exponentialcms-client-0.0.1.wasm
+  'get-version({base-url: "https://www.example.com/api/content/v1"}, {:})' exponentialcms-client-0.0.2.wasm
 
 wasmtime run -S http --invoke \
   'list-children({base-url: "https://www.example.com/api/content/v1", language: some("eng-GB")}, 2, {limit: some(10), sort: some(published), order: some(desc)})' \
-  exponentialcms-client-0.0.1.wasm
+  exponentialcms-client-0.0.2.wasm
 ```
 
 From a Rust host, `wasmtime::component::bindgen!` on [wit/world.wit](wit/world.wit) with `wasmtime-wasi-http`
@@ -81,7 +90,7 @@ linked in gives typed calls of the same functions.
 
 ```sh
 npm install @bytecodealliance/jco @bytecodealliance/preview2-shim
-npx jco transpile exponentialcms-client-0.0.1.wasm -o exponentialcms-client --name exponentialcms-client
+npx jco transpile exponentialcms-client-0.0.2.wasm -o exponentialcms-client --name exponentialcms-client
 ```
 
 ```js
@@ -112,7 +121,7 @@ composing it with this component. Generate the bindings from [wit/world.wit](wit
 into the app's component with [WAC](https://github.com/bytecodealliance/wac):
 
 ```sh
-wac plug my-app.wasm --plug exponentialcms-client-0.0.1.wasm -o my-app-composed.wasm
+wac plug my-app.wasm --plug exponentialcms-client-0.0.2.wasm -o my-app-composed.wasm
 ```
 
 and point `spin.toml` at the composed file, allowing the installation as an outbound host:
@@ -195,7 +204,7 @@ The same contract, generated for other platforms. The contract itself is describ
 - **Rust**: async client on reqwest and Tokio, with an optional blocking feature ([docs.rs](https://docs.rs/exponentialcms-client/0.0.1/exponentialcms_client/)). `cargo add exponentialcms-client` from [crates.io](https://crates.io/crates/exponentialcms-client), source [exponentialcms-client-rust](https://github.com/se7enxweb/exponentialcms-client-rust).
 - **Go**: client on the standard library's net/http. `go get github.com/se7enxweb/exponentialcms-client-go@v0.0.1` from [pkg.go.dev](https://pkg.go.dev/github.com/se7enxweb/exponentialcms-client-go), source [exponentialcms-client-go](https://github.com/se7enxweb/exponentialcms-client-go).
 - **Zig**: native client on std.http.Client and std.json for Zig 0.17 and 0.16. `zig fetch --save git+https://github.com/se7enxweb/exponentialcms-client-zig#v0.0.1` from [GitHub releases](https://github.com/se7enxweb/exponentialcms-client-zig/releases), source [exponentialcms-client-zig](https://github.com/se7enxweb/exponentialcms-client-zig).
-- **WebAssembly (WASI)** (this repo): WASI 0.2 component built from the Rust client on wasi-http, for wasmtime, jco (Node.js and browsers), Spin and wasmCloud. `wkg oci pull ghcr.io/se7enxweb/exponentialcms-client-wasm:0.0.1` from [GitHub Container Registry](https://github.com/se7enxweb/exponentialcms-client-wasm/pkgs/container/exponentialcms-client-wasm), source [exponentialcms-client-wasm](https://github.com/se7enxweb/exponentialcms-client-wasm).
+- **WebAssembly (WASI)** (this repo): WASI 0.2 component built from the Rust client on wasi-http, for wasmtime, jco (Node.js and browsers), Spin and wasmCloud. `wkg oci pull ghcr.io/se7enxweb/exponentialcms-client-wasm:0.0.2` from [GitHub Container Registry](https://github.com/se7enxweb/exponentialcms-client-wasm/pkgs/container/exponentialcms-client-wasm), source [exponentialcms-client-wasm](https://github.com/se7enxweb/exponentialcms-client-wasm).
 - **Kotlin and Java**: client for Android (API 24+) and the JVM (11+). `implementation("earth.exponential:exponentialcms-client:0.0.1")` from [Maven Central](https://central.sonatype.com/artifact/earth.exponential/exponentialcms-client), source [exponentialcms-client-kotlin](https://github.com/se7enxweb/exponentialcms-client-kotlin).
 - **Java**: pure Java client for Java 11+ on java.net.http and Jackson, synchronous and CompletableFuture, with a JPMS module. `implementation("earth.exponential:exponentialcms-client-java:0.0.1")` from [Maven Central](https://central.sonatype.com/artifact/earth.exponential/exponentialcms-client-java), source [exponentialcms-client-java](https://github.com/se7enxweb/exponentialcms-client-java).
 - **Ruby**: client for Ruby 3.1+ on Faraday 2. `gem install exponentialcms-client` from [RubyGems](https://rubygems.org/gems/exponentialcms-client), source [exponentialcms-client-ruby](https://github.com/se7enxweb/exponentialcms-client-ruby).
@@ -287,7 +296,8 @@ The same contract, generated for other platforms. The contract itself is describ
 
 ## Versions
 
-The first version is 0.0.1 (`version` in `Cargo.toml`, `package exponential:client@0.0.1` in the WIT). A version is a
+The first version was 0.0.1; the current one is the `version` in `Cargo.toml` (and the `package
+exponential:client@<version>` in the WIT). A version is a
 tag `v<version>` on `main`; a published version (its GitHub release and its OCI tag) is never changed or replaced.
 
 ## Licensing

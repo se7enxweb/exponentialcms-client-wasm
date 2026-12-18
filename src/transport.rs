@@ -6,17 +6,31 @@ use url::Url;
 use crate::client::RawAnswer;
 
 #[cfg(all(target_arch = "wasm32", feature = "wasi-http"))]
-/// Sends a GET request through `wasi:http/outgoing-handler` and reads the whole answer.
-pub fn send(url: &Url, headers: &[(String, String)], timeout_ms: u32) -> Result<RawAnswer, String> {
+/// Sends a request through `wasi:http/outgoing-handler`, with its body when it has one, and reads the whole answer.
+pub fn send(
+    method: &str,
+    url: &Url,
+    headers: &[(String, String)],
+    body: Option<&str>,
+    timeout_ms: u32,
+) -> Result<RawAnswer, String> {
     use wasi::http::outgoing_handler;
-    use wasi::http::types::{Fields, IncomingBody, Method, OutgoingRequest, RequestOptions, Scheme};
+    use wasi::http::types::{Fields, IncomingBody, Method, OutgoingBody, OutgoingRequest, RequestOptions, Scheme};
     use wasi::io::streams::StreamError;
 
     let list: Vec<(String, Vec<u8>)> =
         headers.iter().map(|(name, value)| (name.clone(), value.clone().into_bytes())).collect();
     let fields = Fields::from_list(&list).map_err(|error| format!("headers: {error:?}"))?;
     let request = OutgoingRequest::new(fields);
-    request.set_method(&Method::Get).map_err(|()| "method".to_string())?;
+    let method = match method {
+        "GET" => Method::Get,
+        "POST" => Method::Post,
+        "PUT" => Method::Put,
+        "PATCH" => Method::Patch,
+        "DELETE" => Method::Delete,
+        other => Method::Other(other.to_string()),
+    };
+    request.set_method(&method).map_err(|()| "method".to_string())?;
     let scheme = if url.scheme() == "https" { Scheme::Https } else { Scheme::Http };
     request.set_scheme(Some(&scheme)).map_err(|()| "scheme".to_string())?;
     let host = url.host_str().ok_or("no host")?;
@@ -37,7 +51,17 @@ pub fn send(url: &Url, headers: &[(String, String)], timeout_ms: u32) -> Result<
     let _ = options.set_first_byte_timeout(Some(nanos));
     let _ = options.set_between_bytes_timeout(Some(nanos));
 
+    let outgoing = request.body().map_err(|()| "request body".to_string())?;
     let future = outgoing_handler::handle(request, Some(options)).map_err(|error| format!("{url}: {error:?}"))?;
+    if let Some(text) = body {
+        let stream = outgoing.write().map_err(|()| "request body stream".to_string())?;
+        // blocking_write_and_flush takes at most 4096 bytes at a time
+        for chunk in text.as_bytes().chunks(4096) {
+            stream.blocking_write_and_flush(chunk).map_err(|error| format!("{url}: writing the body: {error:?}"))?;
+        }
+        drop(stream);
+    }
+    OutgoingBody::finish(outgoing, None).map_err(|error| format!("{url}: finishing the body: {error:?}"))?;
     future.subscribe().block();
     let response = match future.get() {
         Some(Ok(Ok(response))) => response,
@@ -70,14 +94,26 @@ pub fn send(url: &Url, headers: &[(String, String)], timeout_ms: u32) -> Result<
 
 #[cfg(all(target_arch = "wasm32", not(feature = "wasi-http")))]
 /// Without the `wasi-http` feature there is no transport: every request fails.
-pub fn send(url: &Url, _headers: &[(String, String)], _timeout_ms: u32) -> Result<RawAnswer, String> {
+pub fn send(
+    _method: &str,
+    url: &Url,
+    _headers: &[(String, String)],
+    _body: Option<&str>,
+    _timeout_ms: u32,
+) -> Result<RawAnswer, String> {
     Err(format!("{url}: built without the wasi-http feature, the component has no transport"))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 /// Natively the request goes to the recording transport of the tests ([`testing`]).
-pub fn send(url: &Url, headers: &[(String, String)], _timeout_ms: u32) -> Result<RawAnswer, String> {
-    testing::take(url, headers)
+pub fn send(
+    method: &str,
+    url: &Url,
+    headers: &[(String, String)],
+    body: Option<&str>,
+    _timeout_ms: u32,
+) -> Result<RawAnswer, String> {
+    testing::take(method, url, headers, body)
 }
 
 /// The transport of the native tests: records each request and gives the answer the test has set.
@@ -89,8 +125,11 @@ pub mod testing {
 
     use crate::client::RawAnswer;
 
-    /// The requests recorded: address and headers.
-    pub type Sent = Vec<(Url, Vec<(String, String)>)>;
+    /// A request recorded: address, headers, method and body.
+    pub type Recorded = (Url, Vec<(String, String)>, String, Option<String>);
+
+    /// The requests recorded.
+    pub type Sent = Vec<Recorded>;
 
     thread_local! {
         static NEXT: RefCell<Option<RawAnswer>> = const { RefCell::new(None) };
@@ -102,13 +141,20 @@ pub mod testing {
         NEXT.with(|next| *next.borrow_mut() = Some(raw));
     }
 
-    /// The requests sent so far (address and headers), emptied.
+    /// The requests sent so far (address, headers, method and body), emptied.
     pub fn sent() -> Sent {
         SEEN.with(|seen| std::mem::take(&mut *seen.borrow_mut()))
     }
 
-    pub(crate) fn take(url: &Url, headers: &[(String, String)]) -> Result<RawAnswer, String> {
-        SEEN.with(|seen| seen.borrow_mut().push((url.clone(), headers.to_vec())));
+    pub(crate) fn take(
+        method: &str,
+        url: &Url,
+        headers: &[(String, String)],
+        body: Option<&str>,
+    ) -> Result<RawAnswer, String> {
+        SEEN.with(|seen| {
+            seen.borrow_mut().push((url.clone(), headers.to_vec(), method.to_string(), body.map(str::to_string)))
+        });
         NEXT.with(|next| next.borrow_mut().take()).ok_or_else(|| format!("{url}: no answer set"))
     }
 }

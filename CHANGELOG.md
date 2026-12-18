@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.2
+
+- Updated: The client is generated from the kernel's extended contract `share/api/exponential-extended.openapi.json`
+  (schema `50720e4973cc`, published by se7enxweb/exponential since `d867300022`), every kernel feature set, instead of the core document (schema
+  `da5fb4df49c5`). The scripts take `CONTRACT=core|extended`; this client defaults to extended.
+- Added: The operations of the editorial, media and access feature sets (drafts, versions, diff, locks, locations,
+  translations, approval, scheduling, preview tokens, uploads, image aliases and focal points, access checks) and every
+  other kernel feature set of the extended contract.
+- Updated: `GET /resolve` takes `urlAlias`; `path` is deprecated and still accepted.
+- Updated: `Content` is one object schema instead of an `allOf`, every cacheable GET takes `If-None-Match`, and eztags
+  fields carry `<field>_tags`.
+- Added: The world exports every operation of the contract, GET, POST, PUT, PATCH and DELETE: a JSON request body is its JSON text (`body: string`, `option<string>` when optional), checked to be JSON (`invalid-argument` otherwise) and sent as `application/json`; a list parameter is a `list<...>`, sent comma separated. The transport sends the method and the body through `wasi:http/outgoing-handler`.
+- Added: `resolve(config, url-alias)` sends the address as `urlAlias` and as the deprecated `path`, so that older kernels that require `path` still answer.
+- Updated: Built on the Rust client exponentialcms-client 0.0.3 (the extended contract). Every cacheable GET takes `if-none-match` in its options, so `get-version`, `list-classes` and `get-class` take an options record now; a parameter enum of one operation is named after it.
+
 ## 0.0.1
 
 - Added: The Exponential content REST API client as a WebAssembly component (WASI 0.2, `wasm32-wasip2`), built from
