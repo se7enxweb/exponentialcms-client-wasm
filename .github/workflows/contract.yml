@@ -29,6 +29,8 @@ jobs:
           python-version: '3.12'
       - run: pip install openapi-spec-validator==0.7.2
       - run: scripts/sync-contract.sh "${{ github.event.inputs.ref || 'main' }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: python3 scripts/validate.py
       - run: scripts/generate.sh
       - name: Pull request when the contract changed
