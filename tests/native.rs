@@ -237,3 +237,18 @@ fn a_list_parameter_is_sent_comma_separated() {
         "https://www.example.com/api/content/v1/access/check?functions=content%2Fread%2Ccontent%2Fedit"
     );
 }
+
+#[test]
+fn a_custom_tag_inside_a_custom_tag_is_read_as_the_contract_has_it() {
+    testing::answer(ok(include_str!("fixtures/content.json")));
+    let answer = Component::resolve(config(), "/about us".to_string()).unwrap();
+    let content: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+    let intro: exponentialcms_client::models::RichText =
+        serde_json::from_value(content["fields"]["intro"].clone()).unwrap();
+    let tag = &intro.custom_tags[0];
+    assert_eq!(tag.name, "factbox");
+    assert_eq!(tag.attributes[0].value.as_deref(), Some("Facts"));
+    assert_eq!(tag.children[0].name, "note");
+    assert_eq!(tag.children[0].tag, None);
+    assert_eq!(tag.children[0].text.as_deref(), Some("Nested"));
+}

@@ -20,8 +20,9 @@ wasi-http = ["dep:wasi"]
 
 [dependencies]
 # The Rust client: the serde types of the contract every answer is checked against. Without its default features
-# (the feature client) it brings no reqwest and builds for wasm32-wasip2.
-exponentialcms-client = { version = "=0.0.3", default-features = false }
+# (the feature client) it brings no reqwest and builds for wasm32-wasip2. A commit of its main, for the contract of
+# schema/ (0.0.3 on crates.io is generated from an older one); the next release of it goes back here as a version.
+exponentialcms-client = { git = "https://github.com/se7enxweb/exponentialcms-client-rust", rev = "a64cbdab662480dee7f4cb10fc540e04772ff736", default-features = false }
 serde = "1.0.200"
 serde_json = "1.0.120"
 url = "2.5"
